@@ -85,8 +85,15 @@ pub fn Error.is_temporary(error: Error) -> bool {
 priv fn call<F: Format + std.Storable>(model: Model, path: str, chat: Chat, emit: |move Event|)
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup }
     fails { Error } {
-    let local = model.base.starts_with("http://localhost") || model.base.starts_with("http://127.0.0.1")
+    // Read by the parser that the connection uses, so both see the same host. It must also be written plainly.
+    let local = try {
+        let host = http.parse_url("${model.base}/$path")?.host
+        (host == "localhost" || host == "127.0.0.1") && model.base.starts_with("http://$host")
+    } catch { http.BadUrl { .. } => false }
     let config = http.StreamConfig { allow_http: local, allow_private_ips: local }
+    if !local && std.text.lower(model.base).starts_with("http://") {
+        fail .Setup { why: "plain http:// only works for this computer, as http://localhost or http://127.0.0.1; use https:// for any other server" }
+    }
     if model.key.expose().is_empty() && !local { fail .Setup { why: "there is no API key for ${model.name}" } }
     if model.base.starts_with("https://api.x.ai/") && chat.has_pdf() { fail .Setup { why: "xAI only takes PDFs uploaded to it before, which Type O can't do yet" } }
     if model.api == .Completions && chat.web_search { fail .Setup { why: "the Chat Completions format has no web search" } }
@@ -94,7 +101,7 @@ priv fn call<F: Format + std.Storable>(model: Model, path: str, chat: Chat, emit
         _ => fail .Setup { why: "the API key or a header has a character that isn't allowed" },
     }
     let began = std.sys.Clock.now()
-    let stream = try { http.HttpStream.open(req, config)? } catch { _ => fail lost(model, began, "can't reach ${model.base}") }
+    let stream = try { http.HttpStream.open(req, config)? } catch { e => fail lost(model, began, "can't reach ${model.base}", e) }
     defer http.HttpStream.close(move stream)
     if !stream.is_ok() {
         let status = stream.status()
@@ -104,15 +111,18 @@ priv fn call<F: Format + std.Storable>(model: Model, path: str, chat: Chat, emit
     }
     let reader = Reader.new<F>()
     loop {
-        let chunk = try { stream.next_chunk()? } catch { _ => fail lost(model, began, "the connection broke") }
+        let chunk = try { stream.next_chunk()? } catch { e => fail lost(model, began, "the connection broke", e) }
         let .Some(bytes) = chunk else { return reader.end(emit)? }
         reader.feed(bytes, emit)?
     }
 }
 
-/// Why there's no answer: the time ran out, or else `why`.
-priv fn lost(model: Model, began: u64, why: str) -> Error needs { std.sys.Clock } {
-    if model.time_limit_ms is .Some(limit) && (std.sys.Clock.now() - began) / 1_000_000 >= limit { .TimedOut } else { .Network { why: why.clone() } }
+/// Why there's no answer: the time ran out, or else `what` happened and its cause.
+priv fn lost(model: Model, began: u64, what: str, cause: http.ClientError) -> Error needs { std.sys.Clock } {
+    if model.time_limit_ms is .Some(limit) && (std.sys.Clock.now() - began) / 1_000_000 >= limit { return .TimedOut }
+    // It starts with the method and the address, and never holds headers or a body.
+    let start = match cause { .Request { url, .. } | .Response { url, .. } => "POST $url: " }
+    .Network { why: "$what: ${"$cause".strip_prefix(start) ?? "$cause"}" }
 }
 
 priv fn Chat.has_pdf(chat: Chat) -> bool {

@@ -1,0 +1,162 @@
+namespace ai
+
+/// Answers every request with `reply` and closes the connection. Counts the requests.
+priv fn serve(listener: std.os.Fd, reply: str, count: std.sync.Shared<std.sync.Atomic<u64>>) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        let request = std.bytes.Bytes.new()
+        // The body is JSON, so it ends with a brace. Nothing before it does.
+        while request.is_empty() || request.view_of()[request.len() - 1] != '}' {
+            if std.sys.Net.recv(peer, mut request)? == 0 { break }
+        }
+        count.with { n => let _ = n.fetch_add(1, .SeqCst) }
+        std.sys.Net.send(peer, std.bytes.of_str(reply))?
+    }
+}
+
+/// Every name and address is this computer, so a request that shouldn't be sent would arrive.
+priv layer Here: http.HostLookup { fn resolve(_host: str) -> Vec<str> fails { http.FetchError } { ["127.0.0.1"] } }
+
+/// Asks a server that always sends `reply`, with its port between `start` and `end`. Returns how it went and
+/// how many requests that took.
+priv fn ask_server(reply: str, start: str = "http://127.0.0.1", end: str = "/v1", key: str = "sk-secret") -> (Result<Answer, Error>, u64) needs { Models, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let count = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move count)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let base = "$start:${std.sys.Net.local_port(listener)?}$end"
+    let said = scope {
+        let server = fork { serve(listener, reply, count) ?? {} }
+        let said = ask_at(base, key)
+        std.tasks.Task.cancel(move server)
+        said
+    }
+    (said, count.with { n => n.load(.SeqCst) })
+}
+
+priv fn ask_at(base: str, key: str) -> Result<Answer, Error> needs { Models } {
+    let chat = Chat.new("")
+    chat.user("PROMPT")
+    try chat.send(Model.at(.Completions, base, "m", key)) { _ => {} }
+}
+
+/// An answer that stops after `events` pieces out of two.
+priv fn stream(head: str, events: u64) -> str {
+    let out = "HTTP/1.1 200 OK\r\n$head\r\n"
+    let all = [r#"{"choices":[{"delta":{"role":"assistant"}}]}"#, r#"{"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}"#]
+    for event in all[0..events] { out.push("data: $event\n\n") }
+    out
+}
+
+test "an answer that isn't a stream fails once, and one that breaks off is tried again" {
+    let json = r#"{"choices":[{"message":{"content":"You said PROMPT"}}]}"#
+    let type_json = "Content-Type: application/json\r\n"
+    let type_stream = "Content-Type: text/event-stream\r\n"
+    // The reply, whether it works, whether it counts as a stream, and how many requests are made.
+    let cases: Vec<(str, bool, bool, u64)> = [
+        (stream(type_stream, 2), true, true, 1),
+        // Whatever the server calls it, a stream is a stream.
+        (stream("", 2), true, true, 1),
+        (stream("content-type: Text/Event-Stream; Charset=UTF-8\r\n", 2), true, true, 1),
+        (stream(type_json, 2), true, true, 1),
+        ("HTTP/1.1 200 OK\r\n$type_json\r\n$json", false, false, 1),
+        ("HTTP/1.1 200 OK\r\n\r\n\r\n  $json\n", false, false, 1),
+        ("HTTP/1.1 200 OK\r\n$type_stream\r\n[$json]", false, false, 1),
+        ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<!doctype html>\n<p>Sign in</p>", false, false, 1),
+        (stream(type_stream, 1), false, true, 3),
+        (stream(type_json, 1), false, true, 3),
+        // Nothing yet, or only a sign of life.
+        (stream(type_stream, 0), false, true, 3),
+        (stream(type_json, 0), false, true, 3),
+        ("${stream(type_stream, 0)}: PROCESSING\n\n", false, true, 3),
+        ("${stream(type_stream, 0)}dat", false, true, 3),
+    ]
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, http.TlsNone } {
+        provide { Live, Retry } {
+            for (reply, works, streamed, expected) in cases {
+                let (said, requests) = ask_server(reply)?
+                assert requests == expected
+                match said {
+                    .Ok(answer) => assert works && answer.text == "Hi",
+                    .Err(.Garbled { why }) => assert !streamed && why == "the reply is JSON or a web page, not an event stream",
+                    .Err(error) => assert !works && streamed && error == Error.Interrupted,
+                }
+            }
+        }
+    }
+}
+
+test "a reply cut anywhere is still not a stream" {
+    for pieces in [["\r", "\n ", "{", "}"], ["<", "html>\n", "\n", ""]] {
+        let reader = Reader.new<Completions>()
+        for piece in pieces { reader.feed(std.bytes.of_str(piece)) { move _ => {} }? }
+        assert (try reader.end() { move _ => {} }) is .Err(.Garbled { .. })
+    }
+    // The same after a byte order mark, which a real stream may have too.
+    for (rest, streamed) in [("{}", false), (": hi\n\n", true)] {
+        let reader = Reader.new<Completions>()
+        reader.feed(b"\xef") { move _ => {} }?
+        reader.feed(b"\xbb\xbf") { move _ => {} }?
+        reader.feed(std.bytes.of_str(rest)) { move _ => {} }?
+        let ended = try reader.end() { move _ => {} }
+        assert if streamed { ended is .Err(.Interrupted) } else { ended is .Err(.Garbled { .. }) }
+    }
+}
+
+test "a network failure says what went wrong, and is tried again" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, http.TlsNone } {
+        provide { Live, Retry } {
+            // Nothing listens on port 1, and no name can be looked up here.
+            for (base, cause) in [("http://127.0.0.1:1/v1", "Connection refused"), ("https://no.example/v1", "dns no.example: no address found")] {
+                let began = std.sys.Clock.now()
+                let .Err(.Network { why }) = ask_at(base, "sk-secret") else { fail Error.Interrupted }
+                assert why.starts_with("can't reach $base: ") && why.ends_with(cause)
+                assert !why.contains("sk-secret") && !why.contains("PROMPT")
+                assert (std.sys.Clock.now() - began) / 1_000_000 == 6_000
+            }
+            let (broken, requests) = ask_server("HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n: hi\n")?
+            let .Err(.Network { why }) = broken else { fail Error.Interrupted }
+            assert why.starts_with("the connection broke: body read: ") && requests == 3
+        }
+    }
+}
+
+test "plain http works for this computer, with or without a key" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Test, std.tasks.PoolTasks, Here, http.TlsNone } {
+        provide { Live, Retry } {
+            for start in ["http://localhost", "http://127.0.0.1"] {
+                // The connection stops reading the host at `?` and `#` as well.
+                for end in ["/v1", "", "/", "?@example.com", "#@example.com"] {
+                    for key in ["sk-secret", ""] {
+                        let (said, requests) = ask_server(stream("", 2), start, end, key)?
+                        assert said is .Ok(_) && requests == 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "plain http to anywhere else is a mistake in the settings, so nothing is sent" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Test, std.tasks.PoolTasks, Here, http.TlsNone } {
+        provide { Live, Retry } {
+            for start in [
+                "http://192.168.1.5", "http://api.example", "HTTP://api.example", "http://[::1]",
+                // These only look like this computer.
+                "http://localhost.example.com", "http://127.0.0.1.example.com", "http://localhostess", "http://127.0.0.10",
+                "http://localhost@example.com", "http://127.0.0.1@example.com", "http://localhost:80@example.com",
+                "http://localhost\\@example.com", "http://localhost\\.example.com", "http://localhost%2eexample.com",
+                // Other ways to write it, which have never worked or could be read in two ways.
+                "HTTP://localhost", "http://LOCALHOST", "http://localhost.", "http://127.0.0.1.", "http://@localhost",
+            ] {
+                for key in ["sk-secret", ""] {
+                    let (said, requests) = ask_server(stream("", 2), start, "/v1", key)?
+                    let .Err(.Setup { why }) = said else { fail Error.Interrupted }
+                    assert why.contains("use https://") && !why.contains("sk-secret")
+                    assert requests == 0 && std.sys.Clock.now() == 0
+                }
+            }
+        }
+    }
+}
