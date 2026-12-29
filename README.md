@@ -24,7 +24,7 @@ packages underneath reach the network and read your system's certificates.
     deps: [
         Dep {
             name: "ai"
-            source: .Git { url: "https://github.com/oorestisime/type-o.git", rev: "c67ae1ccc8cef7aab7db1495e4f284582031e579", path: "ai" }
+            source: .Git { url: "https://github.com/oorestisime/type-o.git", tag: "v0.1.0", path: "ai" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
         }
     ]
@@ -36,6 +36,10 @@ packages underneath reach the network and read your system's certificates.
         Grant { via: ["ai", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 ```
+
+Pasting it is the easy way: `blood pkg add` needs `--path ai` and `--caps`, and you still have to add the
+`grants` yourself. Type O is early, so each 0.x version may change the API: pin a tag, and move to a newer
+one when you're ready.
 
 Describe your tools as an enum. The doc comments tell the model when to use each one, and the compiler
 makes sure you handle them all.
