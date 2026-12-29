@@ -11,17 +11,33 @@ pub trait Format {
 }
 
 /// One answer being read. Pass it the bytes as they arrive, cut anywhere, then call `end`.
-pub struct Reader<F: Format> { priv sse: http.SseParser, priv format: F }
+pub struct Reader<F: Format> {
+    priv sse: http.SseParser
+    priv format: F
+    /// Whether this can't be an event stream: it began like JSON or a web page, and no event has come.
+    /// `.None` until there's something to go by.
+    priv wrong: Option<bool>
+}
 
 pub fn Reader.new<F: Format>() -> Reader<F> {
-    Reader<F> { sse: http.SseParser.new(), format: Format.start<F>() }
+    Reader<F> { sse: http.SseParser.new(), format: Format.start<F>(), wrong: .None }
 }
 
 pub fn Reader.feed<F: Format>(mut r: Reader<F>, bytes: [u8], emit: |move Event|) fails { Error } {
+    if r.wrong is .None {
+        for b in bytes {
+            if b == ' ' || b == '\t' || b == '\r' || b == '\n' { continue }
+            // A byte order mark, which some servers put first.
+            if b == 0xEF || b == 0xBB || b == 0xBF { continue }
+            r.wrong = .Some(b == '{' || b == '[' || b == '<')
+            break
+        }
+    }
     let at: u64 = 0
     loop {
         let next = try { r.sse.step(bytes, mut at)? } catch { _ => fail .Garbled { why: "not an event stream" } }
         let .Some(event) = next else { return }
+        r.wrong = .Some(false)
         // Some gateways end every format this way.
         if event.data == "[DONE]" { continue }
         try { Format.read<F>(mut r.format, std.json.Cursor.new(std.bytes.of_str(event.data)), emit)? } catch {
@@ -33,6 +49,8 @@ pub fn Reader.feed<F: Format>(mut r: Reader<F>, bytes: [u8], emit: |move Event|)
 
 /// Call when the connection closes. Fails if the answer was cut off.
 pub fn Reader.end<F: Format>(mut r: Reader<F>, emit: |move Event|) fails { Error } {
+    // Asking again would get the same, and could cost the same again.
+    if r.wrong == .Some(true) { fail .Garbled { why: "the reply is JSON or a web page, not an event stream" } }
     Format.end<F>(mut r.format, emit)?
 }
 
