@@ -21,7 +21,7 @@ pub struct Mcp {
 /// The protocol without a handshake, and the last one with it.
 priv const MCP_MODERN: str = "2026-07-28"
 priv const MCP_LEGACY: str = "2025-11-25"
-priv const MCP_CLIENT: str = "{\"name\":\"type-o\",\"version\":\"0.0.1\"}"
+priv const MCP_CLIENT: str = "{\"name\":\"type-o\",\"version\":\"0.1.0\"}"
 
 /// What an MCP server's program gets to see of your environment. Your API keys aren't among them.
 priv const SAFE_VARS: [str; 17] = [
