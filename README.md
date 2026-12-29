@@ -24,7 +24,7 @@ packages underneath reach the network and read your system's certificates.
     deps: [
         Dep {
             name: "ai"
-            source: .Git { url: "https://github.com/oorestisime/type-o.git", tag: "v0.1.0", path: "ai" }
+            source: .Git { url: "https://github.com/oorestisime/type-o.git", tag: "v0.1.1", path: "ai" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
         }
     ]
@@ -231,7 +231,8 @@ Claude's off.
 ### Time limits
 
 `model.time_limit_ms = .Some(30_000)` gives up with `ai.Error.TimedOut` if an answer isn't complete within 30
-seconds, retries included. Without it, Type O waits as long as the answer keeps coming.
+seconds, retries included. If a try fails and there's no time for another, you get that error instead. Without
+a limit, Type O waits as long as the answer keeps coming.
 
 ### When it goes wrong
 
@@ -323,10 +324,13 @@ let hosted = ai.Model.at(.Completions, "https://api.groq.com/openai/v1", "some-m
 let local = ai.Model.at(.Completions, "http://localhost:8080/v1", "qwen3", "")
 ```
 
+Without `https`, and without a key, only `http://localhost` and `http://127.0.0.1` work. Other addresses on a
+private network, such as `192.168.1.5`, don't work at all yet.
+
 Mistral is at `https://api.mistral.ai/v1` and DeepSeek at `https://api.deepseek.com/v1`. We haven't tried
 these with a real key.
 
-Some servers can't hold an answer to a type. Set `model.knows_schemas = false`, and `ask` describes the type
+Some Chat Completions servers can't hold an answer to a type. Set `model.knows_schemas = false`, and `ask` describes the type
 to the model in words instead. `ai.zai` does this by itself. An answer that doesn't fit is still a
 `WrongShape`, never a value of the wrong type.
 
