@@ -171,7 +171,7 @@ priv fn Chat.ask_for<T: std.Json>(mut chat: Chat, model: Model, move schema: str
 /// problem, return a description of it instead. `usage` and `sources` cover every step.
 ///
 /// If anything fails, the steps already finished stay in the conversation, so you can `run` again.
-pub fn Chat.run<T: Toolset + std.Json>(mut chat: Chat, model: Model, handle: |move T| -> str fails E) -> Answer
+pub fn Chat.run<T: Toolset + std.Json + std.Storable>(mut chat: Chat, model: Model, handle: |move T| -> str fails E) -> Answer
     needs { Models }
     fails { Error, E } {
     chat.run_with<T>(model, { _ => {} }) { move tool => Output { text: handle(move tool)? } }?
@@ -179,7 +179,7 @@ pub fn Chat.run<T: Toolset + std.Json>(mut chat: Chat, model: Model, handle: |mo
 
 /// Like `run`, but passes on each piece of every answer as it arrives, as `send` does. The tools can
 /// also show the model pictures or PDFs, such as a screenshot.
-pub fn Chat.run_with<T: Toolset + std.Json>(mut chat: Chat, model: Model, emit: |Event|, handle: |move T| -> Output fails E) -> Answer
+pub fn Chat.run_with<T: Toolset + std.Json + std.Storable>(mut chat: Chat, model: Model, emit: |Event|, handle: |move T| -> Output fails E) -> Answer
     needs { Models }
     fails { Error, E } {
     chat.run_tools(model, tools_of<T>(), emit) { call => call.handle<T>(handle)? }?
@@ -240,7 +240,7 @@ pub fn Chat.run_tools(mut chat: Chat, model: Model, move tools: Vec<ToolSpec>, e
 
 /// Runs `f` on the call as a value of your enum. If the model got the input wrong, it hears about
 /// that instead.
-pub fn Call.handle<T: Toolset + std.Json>(call: Call, f: |move T| -> Output fails E) -> Output fails { E } {
+pub fn Call.handle<T: Toolset + std.Json + std.Storable>(call: Call, f: |move T| -> Output fails E) -> Output fails { E } {
     let read: Result<T, std.json.Bad> = try tool_call<T>(call.name, call.input)
     match move read {
         .Ok(tool) => f(move tool)?,

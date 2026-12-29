@@ -82,7 +82,7 @@ pub fn Error.is_temporary(error: Error) -> bool {
     }
 }
 
-priv fn call<F: Format>(model: Model, path: str, chat: Chat, emit: |move Event|)
+priv fn call<F: Format + std.Storable>(model: Model, path: str, chat: Chat, emit: |move Event|)
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup }
     fails { Error } {
     let local = model.base.starts_with("http://localhost") || model.base.starts_with("http://127.0.0.1")
