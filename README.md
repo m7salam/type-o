@@ -47,15 +47,17 @@ enum Tool {
     Weather { city: str },
 }
 
-pub fn main() fails { ai.Error, std.sys.IoError } {
+pub fn main() {
     provide { ai.Host } {
         let model = ai.anthropic("claude-opus-5-6", std.sys.Env.var("ANTHROPIC_API_KEY") ?? "")
         let chat = ai.Chat.new("Answer in one sentence.")
         chat.user("Do I need an umbrella in Athens?")
-        let answer = chat.run<Tool>(model) { move tool =>
-            match tool { .Weather { city } => "$city: sunny, 31 degrees" }
-        }?
-        std.sys.Stdio.write_out("${answer.text}\n")?
+        try {
+            let answer = chat.run<Tool>(model) { move tool =>
+                match tool { .Weather { city } => "$city: sunny, 31 degrees" }
+            }?
+            std.sys.Stdio.write_out("${answer.text}\n") ?? {}
+        } catch { e => std.sys.Stdio.eprintln("$e") }
     }
 }
 ```
