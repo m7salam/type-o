@@ -13,7 +13,7 @@ layer Routes: http.Exchange {
 /// Each worker is a thread with a connection of its own.
 layer Workers(model: ai.Model): http.WorkerHandler needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        provide { http.DnsLookup, http.tls.Live, ai.Live, ai.Retry } { .Reply(reply(model, std.text.from_utf8_lossy(req.body_bytes()))) }
+        provide { http.DnsLookup, tls.Unaudited, http.tls.Live, ai.Live, ai.Retry } { .Reply(reply(model, std.text.from_utf8_lossy(req.body_bytes()))) }
     }
 }
 
