@@ -21,7 +21,7 @@ pub layer Live: Models needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Cloc
 
 /// Everything `main` needs to call models: the network, encryption, threads for `run_together`, `Live`
 /// and `Retry`.
-pub bundle Host = { std.sys.Host, http.DnsLookup, http.tls.Live, std.tasks.PoolTasks, Live, Retry }
+pub bundle Host = { std.sys.Host, http.DnsLookup, tls.Unaudited, http.tls.Live, std.tasks.PoolTasks, Live, Retry }
 
 /// Answers from a script, for tests. The first list is the first answer in a conversation, and so on.
 pub layer Fake(move answers: Vec<Vec<Event>>): Models {
@@ -148,7 +148,7 @@ priv fn request(model: Model, path: str, chat: Chat) -> http.ClientRequest fails
         .with_json_body(request_body(model, chat))
         .with_timeout(timeout)
         .with_header("Accept", "text/event-stream")?
-        .with_header("User-Agent", "type-o/0.1.1")?
+        .with_header("User-Agent", "type-o/0.1.2")?
     req = match model.api {
         .Messages => req.with_header("x-api-key", model.key.expose())?.with_header("anthropic-version", "2023-06-01")?,
         .Interactions => req.with_header("x-goog-api-key", model.key.expose())?,
