@@ -37,7 +37,7 @@ packages underneath reach the network and read your system's certificates.
     ]
 ```
 
-This needs Blood 0.0.27 or newer, which changed how `grants` are written. On an older one, use
+This block is for Blood 0.0.27 or newer, which changed how `grants` are written. On an older one, use
 [v0.1.1](https://github.com/oorestisime/type-o/tree/v0.1.1#use-it) and its install block.
 
 **If your app already uses `http`**, Blood refuses some of these `grants`. A package in your own `deps` gets
@@ -288,7 +288,10 @@ layer Workers(model: ai.Model): http.WorkerHandler needs { std.sys.Net, std.sys.
 }
 ```
 
-Listing the layers yourself like this takes `http`, `http.tls` and `tls` in your own `deps`.
+Listing the layers yourself like this takes `http`, `http.tls` and `tls` in your own `deps`. It's also how to
+use other encryption: `ai.Host` always uses Blood's own, `tls.Unaudited`, even inside a `provide` with another
+`tls.Tls` layer. Put yours in its place.
+
 [`server`](server/main.blood) is the whole program. With eight workers, eight answers that took a second each
 were all done in one second.
 
